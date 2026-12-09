@@ -44,9 +44,6 @@ impl bindings::Guest for Base64 {
         let Some(analysis) = analyze_input(raw) else {
             return Ok(vec![]);
         };
-        if raw.len() < 7 || analysis.decoded_bytes == 0 {
-            return Ok(vec![]);
-        }
         Ok(vec![Facet {
             id: "base64".into(),
             payload_json: serde_json::to_string(&Base64FacetPayload {
@@ -132,11 +129,14 @@ impl bindings::Guest for Base64 {
         }
         let p: serde_json::Value =
             serde_json::from_str(&parameters).map_err(|_| invalid("Invalid parameters"))?;
-        let decodable = text(&input).is_some_and(is_decodable);
-        Ok(match p.get("operation").and_then(|value| value.as_str()) {
-            Some("decode") if decodable => OperationAvailability::Ready,
+        let operation = p.get("operation").and_then(|value| value.as_str());
+        let recognized = text(&input).is_some_and(|value| analyze_input(value).is_some());
+        Ok(match operation {
+            Some("decode") if recognized => OperationAvailability::Ready,
             Some("decode") => OperationAvailability::Hidden,
-            Some("encode") if decodable || bytes(&input).is_none() => OperationAvailability::Hidden,
+            Some("encode") if recognized || bytes(&input).is_none() => {
+                OperationAvailability::Hidden
+            }
             Some("encode")
                 if bytes(&input).is_some_and(|value| value.len() > MAX_ENCODE_INPUT_BYTES) =>
             {
@@ -273,6 +273,7 @@ fn safe_mime(value: Option<&str>) -> Option<&str> {
         };
         !kind.is_empty()
             && !subtype.is_empty()
+            && !subtype.contains('/')
             && value.len() <= 127
             && value.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric()
@@ -337,32 +338,38 @@ fn encode(input: &[u8]) -> String {
     out
 }
 
-fn analyze_input(value: &str) -> Option<Base64Analysis> {
+fn split_input(value: &str) -> Option<(&str, Option<&str>)> {
     let value = value.trim();
-    let (payload, mime_type, data_url) = if let Some(data_url) = value.strip_prefix("data:") {
-        let (metadata, payload) = data_url.split_once(',')?;
-        let mut metadata = metadata.split(';');
-        let declared_mime = metadata.next().unwrap_or_default();
-        if !metadata.any(|parameter| parameter.eq_ignore_ascii_case("base64")) {
+    if !value
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+    {
+        return Some((value, None));
+    }
+    let (metadata, payload) = value[5..].split_once(',')?;
+    let (media_type_and_parameters, encoding) = metadata.rsplit_once(';')?;
+    if !encoding.eq_ignore_ascii_case("base64") {
+        return None;
+    }
+    let declared_mime = media_type_and_parameters.split(';').next()?;
+    let mime_type = if declared_mime.is_empty() {
+        "text/plain"
+    } else {
+        safe_mime(Some(declared_mime))?
+    };
+    Some((payload, Some(mime_type)))
+}
+
+fn analyze_input(value: &str) -> Option<Base64Analysis> {
+    let (payload, mime_type) = split_input(value)?;
+    let (decoded_bytes, encoded_chars, encoding) = analyze_payload(payload)?;
+    if mime_type.is_none() {
+        // Bare Base64 is ambiguous. Require plausible decoded content before
+        // letting it change the clip's presentation or the default tool.
+        if payload.bytes().any(|byte| matches!(byte, b' ' | b'\t')) {
             return None;
         }
-        let mime_type = if declared_mime.is_empty() {
-            Some("text/plain".into())
-        } else {
-            Some(safe_mime(Some(declared_mime))?.into())
-        };
-        (payload, mime_type, true)
-    } else {
-        (value, None, false)
-    };
-    let (decoded_bytes, encoded_chars, encoding) = analyze_payload(payload)?;
-    let has_explicit_signal = data_url
-        || payload
-            .bytes()
-            .any(|byte| matches!(byte, b'=' | b'+' | b'/' | b'-' | b'_'))
-        || (payload.bytes().any(|byte| matches!(byte, b'\r' | b'\n')) && encoded_chars >= 32);
-    if !has_explicit_signal {
-        let decoded = decode(payload)?;
+        let decoded = decode_payload(payload, decoded_bytes);
         if !is_printable_utf8(&decoded) && sniff_raster_mime(&decoded).is_none() {
             return None;
         }
@@ -370,30 +377,10 @@ fn analyze_input(value: &str) -> Option<Base64Analysis> {
     Some(Base64Analysis {
         decoded_bytes,
         encoded_chars,
-        mime_type,
+        mime_type: mime_type.map(str::to_owned),
         encoding,
-        data_url,
+        data_url: mime_type.is_some(),
     })
-}
-
-fn is_decodable(value: &str) -> bool {
-    let value = value.trim();
-    let payload = if let Some(data_url) = value.strip_prefix("data:") {
-        let Some((metadata, payload)) = data_url.split_once(',') else {
-            return false;
-        };
-        if !metadata
-            .split(';')
-            .skip(1)
-            .any(|parameter| parameter.eq_ignore_ascii_case("base64"))
-        {
-            return false;
-        }
-        payload
-    } else {
-        value
-    };
-    analyze_payload(payload).is_some()
 }
 
 fn is_printable_utf8(value: &[u8]) -> bool {
@@ -427,28 +414,9 @@ fn analyze_payload(value: &str) -> Option<(usize, usize, &'static str)> {
         if saw_padding {
             return None;
         }
-        last_value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => {
-                standard = true;
-                62
-            }
-            b'/' => {
-                standard = true;
-                63
-            }
-            b'-' => {
-                url_safe = true;
-                62
-            }
-            b'_' => {
-                url_safe = true;
-                63
-            }
-            _ => return None,
-        };
+        last_value = base64_digit(byte)?;
+        standard |= matches!(byte, b'+' | b'/');
+        url_safe |= matches!(byte, b'-' | b'_');
         non_padding += 1;
     }
     if non_padding == 0 || standard && url_safe {
@@ -505,81 +473,40 @@ fn human_bytes(value: usize) -> String {
 }
 
 fn decode_input(value: &str) -> Option<DecodedBase64> {
-    let value = value.trim();
-    if let Some(data_url) = value.strip_prefix("data:") {
-        let (metadata, payload) = data_url.split_once(',')?;
-        let mut metadata = metadata.split(';');
-        let declared_mime = metadata.next().unwrap_or_default();
-        if !metadata.any(|parameter| parameter.eq_ignore_ascii_case("base64")) {
-            return None;
-        }
-        let mime_type = if declared_mime.is_empty() {
-            "text/plain"
-        } else {
-            safe_mime(Some(declared_mime))?
-        };
-        return Some(DecodedBase64 {
-            bytes: decode(payload)?,
-            mime_type: Some(mime_type.into()),
-        });
-    }
+    let (payload, mime_type) = split_input(value)?;
+    let (decoded_bytes, _, _) = analyze_payload(payload)?;
     Some(DecodedBase64 {
-        bytes: decode(value)?,
-        mime_type: None,
+        bytes: decode_payload(payload, decoded_bytes),
+        mime_type: mime_type.map(str::to_owned),
     })
 }
 
-fn decode(value: &str) -> Option<Vec<u8>> {
-    let mut compact = value
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .map(|byte| match byte {
-            b'-' => b'+',
-            b'_' => b'/',
-            byte => byte,
-        })
-        .collect::<Vec<_>>();
-    if compact.is_empty() || compact.len() % 4 == 1 {
-        return None;
+fn base64_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
     }
-    if compact.contains(&b'=') && compact.len() % 4 != 0 {
-        return None;
-    }
-    while compact.len() % 4 != 0 {
-        compact.push(b'=');
-    }
-    let mut out = Vec::new();
-    for (ci, c) in compact.chunks(4).enumerate() {
-        let last = ci + 1 == compact.len() / 4;
-        if (!last && c.contains(&b'=')) || c[0] == b'=' || c[1] == b'=' {
-            return None;
-        }
-        let v = |b| match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            b'=' => Some(0),
-            _ => None,
-        };
-        let n = ((v(c[0])? as u32) << 18)
-            | ((v(c[1])? as u32) << 12)
-            | ((v(c[2])? as u32) << 6)
-            | v(c[3])? as u32;
-        out.push((n >> 16) as u8);
-        if c[2] != b'=' {
-            out.push((n >> 8) as u8)
-        }
-        if c[3] != b'=' {
-            out.push(n as u8)
-        }
-    }
-    let canonical = encode(&out);
-    let canonical = canonical.trim_end_matches('=');
-    let supplied = std::str::from_utf8(&compact).ok()?.trim_end_matches('=');
-    (canonical == supplied).then_some(out)
 }
+
+fn decode_payload(payload: &str, decoded_bytes: usize) -> Vec<u8> {
+    let mut output = Vec::with_capacity(decoded_bytes);
+    let mut accumulator = 0u16;
+    let mut bits = 0;
+    for digit in payload.bytes().filter_map(base64_digit) {
+        accumulator = (accumulator << 6) | u16::from(digit);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((accumulator >> bits) as u8);
+        }
+    }
+    output
+}
+
 fn err(code: GuestErrorCode, m: &str) -> GuestError {
     GuestError {
         code,
@@ -598,6 +525,10 @@ fn failed(m: &str) -> GuestError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode(value: &str) -> Option<Vec<u8>> {
+        decode_input(value).map(|decoded| decoded.bytes)
+    }
     use bindings::Guest;
     #[test]
     fn round_trip_utf8() {
@@ -615,35 +546,10 @@ mod tests {
         assert_eq!(decode("-_8"), Some(vec![251, 255]));
         assert!(decode("ordinary prose").is_none());
         assert!(decode("=AAA").is_none());
-        assert!(decode("Zh==").is_none())
+        assert!(decode("Zh==").is_none());
+        assert!(decode("AA=A").is_none());
+        assert!(decode("+_8=").is_none());
     }
-    #[test]
-    fn detector_heuristic_rejects_plain_alphanumeric_text() {
-        let raw = "testtest";
-        let bytes = decode(raw).unwrap();
-        assert!(String::from_utf8(bytes).is_err());
-        assert!(!raw.bytes().any(|byte| matches!(byte, b'=' | b'+' | b'/')));
-        assert!(Base64::detect("detect-base64".into(), text_input(raw))
-            .unwrap()
-            .is_empty());
-    }
-
-    #[test]
-    fn detector_accepts_unpadded_printable_text_and_known_binary() {
-        assert_eq!(
-            Base64::detect("detect-base64".into(), text_input("SGVsbG8"))
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            Base64::detect("detect-base64".into(), text_input("iVBORw0KGgo"))
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
     fn text_input(value: &str) -> Representation {
         Representation {
             format_key: "test:text/plain".into(),
@@ -747,26 +653,55 @@ mod tests {
         .unwrap()
     }
     #[test]
-    fn availability_offers_one_content_sensitive_setup() {
-        for value in ["SGVsbG8=", "SGVsbG8", "testtest"] {
-            assert!(matches!(
-                availability(text_input(value), "decode"),
-                OperationAvailability::Ready
-            ));
-            assert!(matches!(
-                availability(text_input(value), "encode"),
-                OperationAvailability::Hidden
-            ));
+    fn detection_and_tools_agree_for_base64_and_ordinary_clipboard_text() {
+        for (value, recognized) in [
+            ("SGVsbG8=", true),
+            ("SGVsbG8", true),
+            ("YQ==", true),
+            ("TWFu", true),
+            ("SGVs\r\nbG8=", true),
+            ("8J-YgA", true),
+            ("iVBORw0KGgo", true),
+            ("DATA:application/octet-stream;BASE64,-_8=", true),
+            ("data:text/plain;charset=utf-8;base64,SGVsbG8=", true),
+            ("testtest", false),
+            ("password", false),
+            ("12345678", false),
+            ("projects/assets/file", false),
+            ("user_test", false),
+            ("test-test_id", false),
+            ("alpha beta gamma", false),
+            ("abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyzABCDEF", false),
+            ("abcdeQ==", false),
+            ("data:invalid;base64,SGVsbG8=", false),
+            ("data:text/plain/extra;base64,SGVsbG8=", false),
+            ("data:text/plain;base64;other,SGVsbG8=", false),
+            ("data:text/plain;base64,Zh==", false),
+        ] {
+            let facets = Base64::detect("detect-base64".into(), text_input(value)).unwrap();
+            assert_eq!(!facets.is_empty(), recognized, "{value:?}: detector");
+            assert_eq!(
+                matches!(
+                    availability(text_input(value), "decode"),
+                    OperationAvailability::Ready
+                ),
+                recognized,
+                "{value:?}: decode"
+            );
+            assert_eq!(
+                matches!(
+                    availability(text_input(value), "encode"),
+                    OperationAvailability::Ready
+                ),
+                !recognized,
+                "{value:?}: encode"
+            );
+            if recognized {
+                assert!(decode(value).is_some(), "{value:?}: conversion");
+            }
         }
-        assert!(matches!(
-            availability(text_input("ordinary prose"), "encode"),
-            OperationAvailability::Ready
-        ));
-        assert!(matches!(
-            availability(text_input("ordinary prose"), "decode"),
-            OperationAvailability::Hidden
-        ));
     }
+
     #[test]
     fn binary_and_size_availability() {
         assert!(matches!(
