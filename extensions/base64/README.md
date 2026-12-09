@@ -8,17 +8,15 @@ declaration. Other binary results show their media type and size. Decoding
 restores UTF-8 text, explicit data-URL media types, or bounded generic binary
 bytes without reading copied file paths.
 
-The package owns Base64 recognition, its compact key/value summary, and its codec. Detection
-records only syntax-derived metadata such as decoded size and declared MIME
-type; decoded content is revealed only after the user runs Decode. Automatic
-recognition requires a data URL, canonical Base64 signals, printable UTF-8
-output, or a known image signature, so ordinary alphabet-only text is not
-hijacked. Decode remains available manually for every strictly decodable plain
-text value. Encoding is limited to 7 MiB so its Base64 output stays below the
-host's output budget.
+ClipsX labels a clip as Base64 and offers Decode when it recognizes a valid
+Base64 data URL, readable decoded UTF-8, or a supported image signature. The
+recognizer accepts canonical standard and URL-safe Base64, with or without
+padding, and line-wrapped input. Other text is offered Encode. To decode raw
+binary with no recognizable signature, prefix the payload with
+`data:application/octet-stream;base64,` before copying it into ClipsX.
+Encoding is limited to 7 MiB so output stays below the host budget.
 
-The v3.2 offline availability check offers Decode for strictly decodable text
-and Encode for other supported text or binary input. The setup selector supplies
+The setup selector supplies
 `operation`; there is no duplicate operation field. Conversion runs locally and
 returns a named `converted` output with Result and Compare views. No model,
 network request, or automatic clipboard write is involved.
@@ -26,5 +24,5 @@ network request, or automatic clipboard write is involved.
 Build and validate the local archive with:
 
 ```powershell
-npm run package -- base64 dist/base64-2.0.0-v3.2.clipsx
+npm run package -- base64 dist/base64-2.0.1-v3.2.clipsx
 ```
