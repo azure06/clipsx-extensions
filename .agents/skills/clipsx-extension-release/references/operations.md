@@ -13,11 +13,10 @@ Registry PR
   → human merge → Discover + portable-setting reconciliation
 ```
 
-Change the package's manifest and Cargo version together. Package or shared
-build-input changes require higher versions; existing releases are never
-replaced. SDK and shared build-input changes validate all six packages. A tooling
-pin or validator-invocation update validates all packages without forcing version
-changes. Complete both main-branch pin updates before merging a versioned release;
+Change the package's manifest and Cargo version together. Changes to package
+sources or the shared SDK require higher versions. SDK and shared tooling changes
+validate every active package. Tooling-only changes do not require new package
+versions. Complete both main-branch pin updates before merging a versioned release;
 the publisher checks cross-repository pin equality before uploading anything. Documentation
 outside package directories does not run packaging or publish anything.
 

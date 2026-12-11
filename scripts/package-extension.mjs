@@ -2,13 +2,13 @@ import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { basename, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { packages } from './release-candidate.mjs'
 
-const supportedPackages = new Set(['ask-ai', 'base64', 'data-tools', 'jwt-inspector', 'mermaid-viewer', 'rewrite'])
 const [packageSlug, outputArgument, releaseUrl] = process.argv.slice(2)
 
-if (!supportedPackages.has(packageSlug) || !outputArgument) {
+if (!packages.includes(packageSlug) || !outputArgument) {
   console.error(
-    'Usage: npm run package -- <ask-ai|base64|data-tools|jwt-inspector|mermaid-viewer|rewrite> <output.clipsx> [release-url]'
+    `Usage: npm run package -- <${packages.join('|')}> <output.clipsx> [release-url]`
   )
   process.exit(2)
 }
@@ -37,7 +37,6 @@ const run = (command, args, options = {}) => {
     env: process.env,
     encoding: 'utf8',
     stdio: options.capture ? 'pipe' : 'inherit',
-    shell: process.platform === 'win32' && command === 'npm',
   })
   if (result.error) throw result.error
   if (result.status !== 0) {
@@ -47,7 +46,6 @@ const run = (command, args, options = {}) => {
   return result.stdout
 }
 
-if (packageSlug === 'mermaid-viewer') run('npm', ['run', 'build:mermaid'])
 run('cargo', ['test', '--manifest-path', cargoManifest, '--locked'])
 run('cargo', [
   'build',

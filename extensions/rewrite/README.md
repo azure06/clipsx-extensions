@@ -11,6 +11,9 @@ Choose an extension-generation model in Intelligence. Built-in and saved setups
 use the same durable operation, with Result and Compare views. Truncated generation
 fails visibly. Manual Rewrite runs the selected setup directly.
 
+Set a setup's output format to Markdown to preview formatted results. Set it to
+Plain text for ordinary rewrites. Existing setups default to plain text.
+
 For automatic captures, open Rewrite's automation settings. Add multiple ordered
 rules for an application or All copied clips, choose a setup, and optionally ask a
 yes/no question under “Only run when…”. Conditions use General decisions. Configure
