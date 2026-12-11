@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { identity, verifyCandidate, verifyReleaseAssets, isPreparationRun, candidateArtifact, readCandidate, findRelease } from './release-candidate.mjs'
+import { packages, identity, verifyCandidate, verifyReleaseAssets, isPreparationRun, candidateArtifact, readCandidate, findRelease } from './release-candidate.mjs'
 
 const repository = process.env.GITHUB_REPOSITORY
 if (repository !== 'azure06/clipsx-extensions') throw Error('Unexpected publication repository')
@@ -21,7 +21,7 @@ const toolRef = readFileSync('.github/extension-tool-ref', 'utf8').trim()
 const baseSha = commit.parents[0]?.sha
 if (!baseSha) throw Error('Approved merge has no base commit')
 const releasePackages = []
-for (const pkg of ['ask-ai', 'base64', 'data-tools', 'jwt-inspector', 'mermaid-viewer', 'rewrite']) {
+for (const pkg of packages) {
   const path = `extensions/${pkg}/clipsx-extension.toml`
   const before = identity(execFileSync('git', ['show', `${baseSha}:${path}`], { encoding: 'utf8' }))
   const after = identity(readFileSync(path, 'utf8'))

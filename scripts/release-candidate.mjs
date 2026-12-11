@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
-export const packages = ['ask-ai', 'base64', 'data-tools', 'jwt-inspector', 'mermaid-viewer', 'rewrite']
+export const packages = ['ask-ai', 'base64', 'data-tools', 'jwt-inspector', 'rewrite']
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 export const identity = text => {
@@ -18,11 +18,13 @@ export const identity = text => {
 const packageInput = (path, pkg) => path.startsWith(`extensions/${pkg}/`) && path !== `extensions/${pkg}/README.md`
 
 export function affectedPackages(paths) {
-  if (paths.some(p => p.startsWith('sdk/') || p === 'package-lock.json' || p === 'package.json' || /^scripts\/(package-extension|build-mermaid-runtime|sync-katex-assets|clipsx-extension-tool)\.mjs$/.test(p) || p === '.github/extension-tool-ref')) return [...packages]
+  if (paths.some(p => p.startsWith('sdk/') || p === 'package-lock.json' || p === 'package.json' || /^scripts\/(package-extension|sync-katex-assets|clipsx-extension-tool)\.mjs$/.test(p) || p === '.github/extension-tool-ref')) return [...packages]
   return packages.filter(p => paths.some(path => packageInput(path, p)))
 }
 
-export const changesPackageBytes = path => path.startsWith('sdk/') || path === 'package-lock.json' || path === 'package.json' || /^scripts\/(package-extension|build-mermaid-runtime|sync-katex-assets)\.mjs$/.test(path)
+// The packager reads checked-in package sources and builds the Rust guest against
+// the SDK. Repository-level tooling changes still build and validate every package.
+export const changesSharedPackageSource = path => path.startsWith('sdk/')
 
 // The tag endpoint omits unpublished drafts. Resolve them through the authenticated
 // release list on retries, then use their stable release ID for subsequent reads.
@@ -104,13 +106,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const paths = git('diff', '--name-only', `${argument}...HEAD`).split('\n').filter(Boolean)
     const affected = affectedPackages(paths)
     const release = []
+    const sharedSourceChanged = paths.some(changesSharedPackageSource)
     for (const pkg of affected) {
       const file = `extensions/${pkg}/clipsx-extension.toml`
       const current = identity(readFileSync(file, 'utf8'))
       const previous = identity(git('show', `${argument}:${file}`))
       const packageChanged = paths.some(path => packageInput(path, pkg))
-      const sharedChanged = paths.some(changesPackageBytes)
-      if (packageChanged || sharedChanged) assertVersionIncreased(previous.version, current.version)
+      if (packageChanged || sharedSourceChanged) assertVersionIncreased(previous.version, current.version)
       if (current.version !== previous.version) release.push(pkg)
     }
     console.log(JSON.stringify({ affected, release }))

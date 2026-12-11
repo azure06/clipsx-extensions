@@ -7,12 +7,13 @@ Extensions are optional and none are installed with the application by default.
 
 | Package | Purpose |
 | --- | --- |
-| Mermaid Viewer | Mermaid diagrams and fenced diagrams in enhanced Markdown |
 | JWT Inspector | Unverified local JWT header and claim inspection |
 | Base64 | Local UTF-8/binary-aware Base64 encoding and decoding |
 | Data Tools | Tables, JSON/YAML/TOML, TypeScript shapes, and URL conversion |
 | Ask AI | Open selected text in ChatGPT or Claude with explicit navigation consent |
 | Rewrite | Local-model rewriting with presets and durable per-clip results |
+
+ClipsX provides Mermaid previews in the app.
 
 Published package IDs use the permanent `infiniti.<package>` namespace.
 Contribution IDs remain package-local kebab-case identifiers; the host qualifies
@@ -28,9 +29,7 @@ them as `<package-id>/<contribution-id>`, while emitted semantic facets use
   Git; repository immutability is mandatory for every new release.
 - Catalog metadata and catalog icons belong in `azure06/clipsx-registry`.
 
-The package UI is fully local and offline. Runtime assets required by a package,
-including Mermaid and KaTeX WOFF2 fonts, are intentionally included in that
-package's release archive rather than the ClipsX application bundle.
+Each package release archive includes the UI assets it needs for offline use.
 
 ## Release flow
 

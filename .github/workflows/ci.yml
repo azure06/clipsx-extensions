@@ -42,7 +42,7 @@ jobs:
         with:
           ref: ${{ needs.context.outputs.source_sha }}
           fetch-depth: 0
-      - run: node --test scripts/*.test.mjs extensions/mermaid-viewer/ui/src/*.test.mjs
+      - run: node --test scripts/*.test.mjs
       - id: plan
         env:
           BASE_SHA: ${{ needs.context.outputs.base_sha }}
@@ -129,7 +129,6 @@ jobs:
           ref: ${{ needs.context.outputs.source_sha }}
       - run: |
           ! grep -R -E 'firstparty\.|example\.ask-ai' --exclude-dir=target extensions sdk scripts README.md
-          test "$(find extensions -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 6
 
   release-ready:
     if: always()

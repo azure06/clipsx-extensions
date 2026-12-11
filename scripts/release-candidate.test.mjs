@@ -1,20 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { affectedPackages, changesPackageBytes, assertVersionIncreased, digest, verifyCandidate, verifyReleaseAssets, isPreparationRun, candidateArtifact, readCandidate, findRelease } from './release-candidate.mjs'
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { affectedPackages, changesSharedPackageSource, assertVersionIncreased, digest, verifyCandidate, verifyReleaseAssets, isPreparationRun, candidateArtifact, readCandidate, findRelease, packages } from './release-candidate.mjs'
+import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
-test('docs do not build packages; SDK affects all six; package paths are isolated', () => {
+test('the SDK affects every active package and retired Mermaid sources do not build', () => {
   assert.deepEqual(affectedPackages(['README.md']), [])
   assert.deepEqual(affectedPackages(['extensions/rewrite/README.md']), [])
-  assert.equal(affectedPackages(['sdk/wit/clipsx-extension.wit']).length, 6)
+  assert.deepEqual(affectedPackages(['sdk/wit/clipsx-extension.wit']), [
+    'ask-ai', 'base64', 'data-tools', 'jwt-inspector', 'rewrite',
+  ])
+  assert.deepEqual(affectedPackages(['extensions/mermaid-viewer/ui/app.js', 'scripts/build-mermaid-runtime.mjs']), [])
   assert.deepEqual(affectedPackages(['extensions/rewrite/src/lib.rs']), ['rewrite'])
   assert.throws(() => assertVersionIncreased('2.0.0', '2.0.0'))
   assert.throws(() => assertVersionIncreased('2.0.1', '2.0.0'))
   assert.doesNotThrow(() => assertVersionIncreased('2.0.0', '2.0.1'))
-  assert.equal(changesPackageBytes('package-lock.json'), true)
-  assert.equal(changesPackageBytes('.github/extension-tool-ref'), false)
+  assert.deepEqual(affectedPackages(['package-lock.json', 'scripts/package-extension.mjs']), packages)
+  assert.equal(changesSharedPackageSource('sdk/wit/clipsx-extension.wit'), true)
+  assert.equal(changesSharedPackageSource('package-lock.json'), false)
+  assert.equal(changesSharedPackageSource('scripts/package-extension.mjs'), false)
+})
+
+test('the active package list matches the checked-in manifests', () => {
+  const manifests = readdirSync('extensions').filter(name =>
+    existsSync(resolve('extensions', name, 'clipsx-extension.toml')),
+  ).sort()
+  assert.deepEqual(manifests, packages)
 })
 
 test('upload retries complete drafts, skip exact immutable assets, and reject conflicts', () => {
